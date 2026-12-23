@@ -1,0 +1,12 @@
+Orange 3DS
+Hecho por zakponeck
+vargvikernes05@gmail.com
+
+Nucleo de emulacion: Azahar (continuacion abierta de Citra),
+version libretro oficial Android arm64, licencia GPL-3.0 o posterior.
+Fuente: https://github.com/azahar-emu/azahar
+Texto completo: LICENSE-Azahar.txt
+
+Sin juegos ni BIOS incluidos: importa tus propios archivos
+.3ds/.cci/.cxi desencriptados o homebrew .3dsx.
+Proyecto sin afiliacion con Nintendo.
