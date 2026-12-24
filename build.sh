@@ -22,10 +22,14 @@ rm -rf "$WORK/core"; mkdir -p "$WORK/core"
 unzip -o -q "$WORK/$CORE_ZIP" -d "$WORK/core"
 test -f "$WORK/core/azahar_libretro.so"
 # Licencia GPL-3.0 del nucleo, desde la fuente oficial fijada
-curl -fsL "https://raw.githubusercontent.com/azahar-emu/azahar/$AZAHAR_VERSION/LICENSE.txt" \
-  -o app/src/main/assets/LICENSE-Azahar.txt || \
-curl -fsL "https://raw.githubusercontent.com/azahar-emu/azahar/$AZAHAR_VERSION/LICENSE" \
-  -o app/src/main/assets/LICENSE-Azahar.txt
+# Licencia: se refresca si hay red; si no, se conserva la ya incluida.
+if curl -fsL "https://raw.githubusercontent.com/azahar-emu/azahar/$AZAHAR_VERSION/LICENSE" \
+     -o app/src/main/assets/LICENSE-Azahar.txt.tmp; then
+  mv app/src/main/assets/LICENSE-Azahar.txt.tmp app/src/main/assets/LICENSE-Azahar.txt
+else
+  rm -f app/src/main/assets/LICENSE-Azahar.txt.tmp
+  test -s app/src/main/assets/LICENSE-Azahar.txt
+fi
 rm -f app/src/main/assets/LICENSE-Mupen64Plus.txt
 
 rm -rf "$WORK/apk"; mkdir -p "$WORK/apk/lib/arm64-v8a"
@@ -69,7 +73,9 @@ else PASS="$(cat "$HOME/workspace/orange-3ds-signing/password.txt")"; fi
 VERSION="$(grep -o 'android:versionName="[^"]*"' app/src/main/AndroidManifest.xml | cut -d'"' -f2)"
 OUT="$ROOT/Orange-3DS-v$VERSION.apk"
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-type PKCS12 --ks-pass "pass:$PASS" \
-  --key-pass "pass:$PASS" --out "$OUT" "$WORK/orange-aligned.apk"
+  --key-pass "pass:$PASS" --min-sdk-version 24 --v1-signing-enabled true --v2-signing-enabled true \
+  --v3-signing-enabled true --v4-signing-enabled false \
+  --out "$OUT" "$WORK/orange-aligned.apk"
 "$BT/apksigner" verify --print-certs "$OUT" | grep -E "DN:|SHA-256"
 "$BT/zipalign" -c -p 4 "$OUT"
 python3 - "$OUT" <<'PY'

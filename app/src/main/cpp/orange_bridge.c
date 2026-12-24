@@ -18,8 +18,8 @@
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "OrangeN64", __VA_ARGS__)
-#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "OrangeN64", __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "Orange3DS", __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "Orange3DS", __VA_ARGS__)
 
 struct retro_game_info { const char* path; const void* data; size_t size; const char* meta; };
 struct retro_game_geometry { unsigned base_width, base_height, max_width, max_height; float aspect_ratio; };
@@ -65,12 +65,14 @@ static volatile int analog_x = 0, analog_y = 0, analog_rx = 0, analog_ry = 0;
 static volatile int pointer_x = 0, pointer_y = 0, pointer_pressed = 0;
 static char system_dir[1024] = "", save_dir[1024] = "", core_path[1024] = "", rom_path[2048] = "";
 static char res_value[32] = "1";
+static int profile_value = 0; // 0 C75 1x Original, 1 equilibrado 1x New, 2 nitidez 2x New
 static int res_w = 400, res_h = 480;
 static double sample_rate = 44100, fps_target = 60.0;
 static struct retro_hw_render_callback hw;
 static int hw_set = 0;
 
-#define AUDIO_CAP (65536 * 2)
+// ~186 ms a 44.1 kHz (antes 65536 frames = ~1.5 s de latencia).
+#define AUDIO_CAP (8192 * 2)
 static int16_t audio_buf[AUDIO_CAP];
 static volatile size_t audio_head = 0, audio_tail = 0;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -81,7 +83,7 @@ static void core_log(unsigned level, const char* fmt, ...) {
     __android_log_print(level >= 3 ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "Azahar", "%s", buf);
 }
 static bool rumble_cb(unsigned port, unsigned effect, uint16_t strength) {
-    (void)port; (void)effect; (void)strength; return true;
+    (void)port; (void)effect; (void)strength; return false; // sin vibracion ni permiso
 }
 static uintptr_t fb_cb(void);
 static void* proc_cb(const char* sym) {
@@ -125,7 +127,7 @@ static bool env_cb(unsigned cmd, void* data) {
             else if (!strcmp(k, "citra_factor_3d")) var->value = "0";
             else if (!strcmp(k, "citra_use_cpu_jit")) var->value = "enabled";
             else if (!strcmp(k, "citra_use_fastinterp")) var->value = "enabled";
-            else if (!strcmp(k, "citra_cpu_clock_percentage")) var->value = "100";
+            else if (!strcmp(k, "citra_cpu_clock_percentage")) var->value = "100%";
             else if (!strcmp(k, "citra_audio_emulation")) var->value = "hle";
             else if (!strcmp(k, "citra_input_type")) var->value = "none";
             else if (!strcmp(k, "citra_use_hw_shader")) var->value = "enabled";
@@ -145,6 +147,7 @@ static bool env_cb(unsigned cmd, void* data) {
             else if (!strcmp(k, "citra_enable_motion")) var->value = "disabled";
             else if (!strcmp(k, "citra_swap_screen")) var->value = "Top";
             else if (!strcmp(k, "citra_swap_screen_mode")) var->value = "Toggle";
+            else if (!strcmp(k, "citra_is_new_3ds")) var->value = profile_value == 0 ? "Original 3DS" : "New 3DS";
             return var->value != NULL;
         }
         case 17: *(bool*)data = false; return true;                  // VARIABLE_UPDATE
@@ -170,7 +173,8 @@ static void video_cb(const void* data, unsigned w, unsigned h, size_t pitch) {
 static void audio_push(int16_t l, int16_t r) {
     pthread_mutex_lock(&audio_lock);
     size_t next = (audio_head + 2) % AUDIO_CAP;
-    if (next != audio_tail) { audio_buf[audio_head] = l; audio_buf[audio_head + 1] = r; audio_head = next; }
+    if (next == audio_tail) audio_tail = (audio_tail + 2) % AUDIO_CAP; // tira lo viejo, no lo nuevo
+    audio_buf[audio_head] = l; audio_buf[audio_head + 1] = r; audio_head = next;
     pthread_mutex_unlock(&audio_lock);
 }
 static void audio_cb(int16_t l, int16_t r) { audio_push(l, r); }
@@ -178,7 +182,7 @@ static size_t audio_batch_cb(const int16_t* data, size_t frames) {
     pthread_mutex_lock(&audio_lock);
     for (size_t i = 0; i < frames; i++) {
         size_t next = (audio_head + 2) % AUDIO_CAP;
-        if (next == audio_tail) break;
+        if (next == audio_tail) audio_tail = (audio_tail + 2) % AUDIO_CAP;
         audio_buf[audio_head] = data[i * 2]; audio_buf[audio_head + 1] = data[i * 2 + 1];
         audio_head = next;
     }
@@ -253,6 +257,7 @@ static int egl_init(void) {
     surface = eglCreateWindowSurface(display, cfg, window, NULL);
     if (surface == EGL_NO_SURFACE) return 0;
     if (!eglMakeCurrent(display, surface, surface, context)) return 0;
+    eglSwapInterval(display, 0); // el ritmo lo marca el sleep a fps del juego, no vsync+sleep
     eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
     eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
     LOGI("EGL %dx%d GL %s", win_w, win_h, glGetString(GL_VERSION));
@@ -314,14 +319,42 @@ static void egl_shutdown(void) {
     fbo = fbo_tex = fbo_depth = quad_prog = 0;
 }
 
+static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
+// ---------- captura PNG ----------
+static volatile int capture_frame_request = 0;
+static uint8_t* captured_frame = NULL; static size_t captured_frame_size = 0;
+static volatile int captured_frame_w = 0, captured_frame_h = 0;
+static void do_capture_frame(void) {
+    int w = res_w, h = res_h;
+    uint8_t* raw = malloc((size_t)w * h * 4);
+    if (!raw) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, raw);
+    pthread_mutex_lock(&state_lock);
+    free(captured_frame);
+    captured_frame = malloc((size_t)w * h * 4);
+    if (captured_frame) {
+        // glReadPixels entrega de abajo hacia arriba: se voltea para PNG.
+        for (int y = 0; y < h; y++) {
+            memcpy(captured_frame + (size_t)y * w * 4,
+                   raw + (size_t)(h - 1 - y) * w * 4, (size_t)w * 4);
+        }
+        for (size_t i = 3; i < (size_t)w * h * 4; i += 4) captured_frame[i] = 255;
+        captured_frame_size = (size_t)w * h * 4;
+        captured_frame_w = w; captured_frame_h = h;
+    } else captured_frame_size = 0;
+    pthread_mutex_unlock(&state_lock);
+    free(raw);
+}
+
 // ---------- hilo emulador ----------
 static pthread_t emu_thread;
 static volatile int emu_running = 0, emu_paused = 0, emu_loaded = 0, emu_failed = 0;
 static volatile int cmd_reset = 0;
-static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint8_t* pending_state = NULL; static size_t pending_state_size = 0;
 static uint8_t* captured_state = NULL; static size_t captured_state_size = 0;
 static volatile int capture_request = 0;
+static volatile int pending_state_result = 0; // 0 sin pedir, 1 esperando, 2 ok, -1 rechazado
 
 #define SYM(name) do { R.name = dlsym(handle, "retro_" #name); if (!R.name) { LOGE("sin simbolo %s", #name); return NULL; } } while (0)
 
@@ -355,10 +388,17 @@ static void* emu_main(void* arg) {
     emu_loaded = 1;
     struct timespec next; clock_gettime(CLOCK_MONOTONIC, &next);
     while (emu_running) {
-        if (emu_paused) { usleep(30000); clock_gettime(CLOCK_MONOTONIC, &next); continue; }
+        if (emu_paused) {
+            if (capture_frame_request) { capture_frame_request = 0; do_capture_frame(); }
+            usleep(30000); clock_gettime(CLOCK_MONOTONIC, &next); continue;
+        }
         if (cmd_reset) { cmd_reset = 0; R.reset(); }
         pthread_mutex_lock(&state_lock);
-        if (pending_state) { R.unserialize(pending_state, pending_state_size); free(pending_state); pending_state = NULL; }
+        if (pending_state) {
+            bool ok = R.unserialize(pending_state, pending_state_size);
+            pending_state_result = ok ? 2 : -1;
+            free(pending_state); pending_state = NULL; pending_state_size = 0;
+        }
         if (capture_request) {
             capture_request = 0;
             size_t sz = R.serialize_size();
@@ -369,6 +409,7 @@ static void* emu_main(void* arg) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         R.run();
         present();
+        if (capture_frame_request) { capture_frame_request = 0; do_capture_frame(); }
         // ritmo ~60fps (o el del juego)
         long frame_ns = (long)(1e9 / fps_target);
         next.tv_nsec += frame_ns;
@@ -387,7 +428,7 @@ static void* emu_main(void* arg) {
 
 // ---------- JNI ----------
 JNIEXPORT jboolean JNICALL Java_com_zakponeck_orange3ds_Native_start(
-        JNIEnv* env, jclass cls, jobject surf, jstring core, jstring rom, jstring sys, jstring save, jint w, jint h) {
+        JNIEnv* env, jclass cls, jobject surf, jstring core, jstring rom, jstring sys, jstring save, jint w, jint h, jint profile) {
     (void)cls;
     if (emu_running) return JNI_FALSE;
     const char* c = (*env)->GetStringUTFChars(env, core, NULL);
@@ -401,9 +442,15 @@ JNIEXPORT jboolean JNICALL Java_com_zakponeck_orange3ds_Native_start(
     (*env)->ReleaseStringUTFChars(env, core, c); (*env)->ReleaseStringUTFChars(env, rom, r);
     (*env)->ReleaseStringUTFChars(env, sys, s); (*env)->ReleaseStringUTFChars(env, save, v);
     res_w = w; res_h = h; snprintf(res_value, sizeof(res_value), "%d", w >= 800 ? 2 : 1);
+    profile_value = profile;
     window = ANativeWindow_fromSurface(env, surf);
     if (!window) return JNI_FALSE;
     memset((void*)buttons, 0, sizeof(buttons)); analog_x = analog_y = analog_rx = analog_ry = 0; pointer_pressed = 0;
+    pthread_mutex_lock(&audio_lock); audio_head = audio_tail = 0; pthread_mutex_unlock(&audio_lock);
+    pthread_mutex_lock(&state_lock);
+    free(pending_state); pending_state = NULL; pending_state_size = 0; pending_state_result = 0;
+    free(captured_state); captured_state = NULL; captured_state_size = 0; capture_request = 0;
+    pthread_mutex_unlock(&state_lock);
     emu_failed = 0; emu_loaded = 0; emu_paused = 0; emu_running = 1; hw_set = 0;
     pthread_create(&emu_thread, NULL, emu_main, NULL);
     return JNI_TRUE;
@@ -439,6 +486,10 @@ JNIEXPORT jint JNICALL Java_com_zakponeck_orange3ds_Native_drainAudio(JNIEnv* en
     if (n) (*env)->SetShortArrayRegion(env, out, 0, n, tmp);
     return n;
 }
+JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_clearAudio(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&audio_lock); audio_head = audio_tail = 0; pthread_mutex_unlock(&audio_lock);
+}
 JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_setButton(JNIEnv* env, jclass cls, jint id, jboolean p) {
     (void)env; (void)cls; if (id >= 0 && id < 16) buttons[id] = p ? 1 : 0;
 }
@@ -462,14 +513,22 @@ JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_reset(JNIEnv* env, jc
     (void)env; (void)cls; cmd_reset = 1;
 }
 JNIEXPORT jbyteArray JNICALL Java_com_zakponeck_orange3ds_Native_serialize(JNIEnv* env, jclass cls) {
-    (void)cls; if (!emu_loaded) return NULL;
-    pthread_mutex_lock(&state_lock); capture_request = 1; pthread_mutex_unlock(&state_lock);
-    for (int i = 0; i < 200; i++) {
+    (void)cls; if (!emu_loaded || !emu_running) return NULL;
+    pthread_mutex_lock(&state_lock);
+    free(captured_state); captured_state = NULL; captured_state_size = 0;
+    capture_request = 1;
+    pthread_mutex_unlock(&state_lock);
+    int done = 0;
+    for (int i = 0; i < 300 && emu_running; i++) {
         usleep(10000);
         pthread_mutex_lock(&state_lock);
-        int done = !capture_request;
+        done = !capture_request;
         pthread_mutex_unlock(&state_lock);
         if (done) break;
+    }
+    if (!done) { // no devolver un estado viejo ni a medias
+        pthread_mutex_lock(&state_lock); capture_request = 0; pthread_mutex_unlock(&state_lock);
+        return NULL;
     }
     pthread_mutex_lock(&state_lock);
     jbyteArray out = NULL;
@@ -481,12 +540,56 @@ JNIEXPORT jbyteArray JNICALL Java_com_zakponeck_orange3ds_Native_serialize(JNIEn
     return out;
 }
 JNIEXPORT jboolean JNICALL Java_com_zakponeck_orange3ds_Native_unserialize(JNIEnv* env, jclass cls, jbyteArray data) {
-    (void)cls; if (!emu_loaded || !data) return JNI_FALSE;
+    (void)cls; if (!emu_loaded || !emu_running || !data) return JNI_FALSE;
     jsize size = (*env)->GetArrayLength(env, data);
     uint8_t* buf = malloc(size); if (!buf) return JNI_FALSE;
     (*env)->GetByteArrayRegion(env, data, 0, size, (jbyte*)buf);
     pthread_mutex_lock(&state_lock);
     free(pending_state); pending_state = buf; pending_state_size = size;
+    pending_state_result = 1;
     pthread_mutex_unlock(&state_lock);
-    return JNI_TRUE;
+    // Espera el veredicto real de Azahar en el hilo emulador (max ~3 s).
+    // Antes devolvia true al encolar y la app decia "cargado" aunque el
+    // nucleo rechazara el estado.
+    for (int i = 0; i < 300 && emu_running; i++) {
+        usleep(10000);
+        pthread_mutex_lock(&state_lock);
+        int r = pending_state_result;
+        pthread_mutex_unlock(&state_lock);
+        if (r == 2) return JNI_TRUE;
+        if (r == -1) return JNI_FALSE;
+    }
+    pthread_mutex_lock(&state_lock);
+    if (pending_state) { free(pending_state); pending_state = NULL; pending_state_size = 0; }
+    pending_state_result = -1;
+    pthread_mutex_unlock(&state_lock);
+    return JNI_FALSE;
+}
+
+JNIEXPORT jbyteArray JNICALL Java_com_zakponeck_orange3ds_Native_captureFrame(JNIEnv* env, jclass cls) {
+    (void)cls; if (!emu_loaded || !emu_running) return NULL;
+    pthread_mutex_lock(&state_lock);
+    free(captured_frame); captured_frame = NULL; captured_frame_size = 0;
+    pthread_mutex_unlock(&state_lock);
+    capture_frame_request = 1;
+    int done = 0;
+    for (int i = 0; i < 200 && emu_running; i++) {
+        usleep(10000);
+        if (!capture_frame_request) { done = 1; break; }
+    }
+    if (!done) { capture_frame_request = 0; return NULL; }
+    pthread_mutex_lock(&state_lock);
+    jbyteArray out = NULL;
+    if (captured_frame && captured_frame_size) {
+        out = (*env)->NewByteArray(env, (jsize)captured_frame_size);
+        (*env)->SetByteArrayRegion(env, out, 0, (jsize)captured_frame_size, (jbyte*)captured_frame);
+    }
+    pthread_mutex_unlock(&state_lock);
+    return out;
+}
+JNIEXPORT jint JNICALL Java_com_zakponeck_orange3ds_Native_captureWidth(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls; return captured_frame_w;
+}
+JNIEXPORT jint JNICALL Java_com_zakponeck_orange3ds_Native_captureHeight(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls; return captured_frame_h;
 }

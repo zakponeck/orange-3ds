@@ -8,5 +8,5 @@ Fuente: https://github.com/azahar-emu/azahar
 Texto completo: LICENSE-Azahar.txt
 
 Sin juegos ni BIOS incluidos: importa tus propios archivos
-.3ds/.cci/.cxi desencriptados o homebrew .3dsx.
+.3ds/.cci/.cxi/.app/.zcci/.zcxi desencriptados o homebrew .3dsx/.z3dsx.
 Proyecto sin afiliacion con Nintendo.

@@ -3,17 +3,22 @@ import android.view.Surface;
 public class Native {
     static { System.loadLibrary("orange"); }
     public static native boolean start(Surface surface, String corePath, String romPath,
-                                       String systemDir, String saveDir, int resW, int resH);
+                                       String systemDir, String saveDir, int resW, int resH, int profile);
     public static native void stop();
     public static native void setPaused(boolean paused);
     public static native int status();
     public static native int sampleRate();
     public static native int drainAudio(short[] out);
+    public static native void clearAudio();
     public static native void setButton(int id, boolean pressed);
     public static native void setAnalog(int x, int y);
     public static native void setAnalogRight(int x, int y);
     public static native void setPointer(int x, int y, boolean pressed);
     public static native void reset();
+    // Captura del fotograma actual: RGBA resW x resH, o null si no hay.
+    public static native byte[] captureFrame();
+    public static native int captureWidth();
+    public static native int captureHeight();
     public static native byte[] serialize();
     public static native boolean unserialize(byte[] data);
     // IDs libretro que Azahar mapea a 3DS: A=8 B=0 X=9 Y=1 L=10 R=11 ZL=12 ZR=13

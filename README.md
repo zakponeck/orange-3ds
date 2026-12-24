@@ -4,14 +4,24 @@ Emulador de Nintendo 3DS para Android, del proyecto Orange de **zakponeck**
 (vargvikernes05@gmail.com).
 
 - Biblioteca Orange con búsqueda, favoritos, recientes y Continuar.
-- Importa tus propios juegos **desencriptados** `.3ds`, `.cci`, `.cxi` o
-  homebrew `.3dsx` (varios a la vez). Los `.cia` y juegos encriptados no
+- Importa tus propios juegos **desencriptados** `.3ds`, `.cci`, `.cxi`,
+  `.app`, `.zcci`, `.zcxi` o homebrew `.3dsx`/`.z3dsx` (varios a la vez,
+  sin sobrescribir los ya importados). Los `.cia` y juegos encriptados no
   cargan en esta versión.
-- Doble pantalla vertical 400x480, toque directo en la pantalla inferior,
+- Doble pantalla vertical 400x480, toque directo solo en la pantalla inferior,
   Circle Pad, C-Stick, cruceta, A/B/X/Y, L/R/ZL/ZR, SELECT y START.
 - Menú en partida con **↺ Reiniciar juego** visible y confirmación,
   10 estados guardables y salida.
-- Resolución interna 1x nativa (recomendada en equipos modestos) o 2x.
+- Perfiles de rendimiento: **C75 recomendado 1x** (3DS original, menos
+  calor), Equilibrado 1x (New 3DS) o Nitidez 2x; general o por juego
+  (mantén presionado el juego).
+- Portadas manuales desde imagen o en línea solo al tocar (miniaturas
+  públicas de libretro; el nombre debe parecerse al de No-Intro).
+- Captura PNG a `Pictures/Orange 3DS`, controles movibles y con tamaño
+  por juego (Menú → Mover controles), temas, estadísticas y logros
+  locales, y respaldo ZIP de estados/configuración/portadas sin juegos.
+- Buscar actualización solo al tocar (GitHub Releases). La red no se usa
+  para nada más.
 - Solo **arm64-v8a, Android 10+ con OpenGL ES 3.2** (Azahar Android es
   64-bit). En un realme C75 (Mali-G52) espera juegos ligeros a 1x; los
   pesados pueden ir con bajones y calor. No es promesa de rendimiento.
@@ -43,3 +53,28 @@ export ANDROID_NDK_HOME=/ruta/al/ndk-r26
 Compilador para GitHub Actions en `docs/build.yml` (copiar a
 `.github/workflows/build.yml` en la web de GitHub): Actions →
 «Compilar Orange 3DS» → Run workflow.
+
+## Novedades v1.1.0
+
+- Toque solo en la pantalla inferior; botones y sticks multitáctiles sin
+  quedarse pegados (cada dedo se sigue por su identificador).
+- C-Stick con recorrido útil amplio (~32dp; antes ~18dp).
+- Audio que se calla al pausar/abrir el menú y cierre sin carreras;
+  búfer de audio corto (~186 ms; antes ~1,5 s de latencia) y ritmo de
+  fotogramas sin doble espera vsync+sleep.
+- Cargar estado solo dice «cargado» si Azahar lo acepta de verdad.
+- Importación atómica (temporal + renombrado, sin sobrescribir ni dejar
+  corruptos), formatos `.app`/`.zcci`/`.zcxi`/`.z3dsx` anunciados,
+  Continuar sin duplicar tarjeta y mensajes de biblioteca según búsqueda,
+  favoritos o recientes.
+- Sin permiso de vibración muerto; INTERNET solo al tocar portada en
+  línea o buscar actualización. Firma v1+v2+v3 con el
+  mismo certificado de siempre (instala encima de v1.0.0).
+
+- Extras estilo Orange: portadas, captura PNG, controles movibles por
+  juego, temas, estadísticas/logros locales, respaldo ZIP sin juegos,
+  perfiles C75/Equilibrado/Nitidez y aviso de actualización al tocar.
+  Fuera a propósito: trucos (el interfaz libretro de trucos de Azahar es
+  un stub sin implementar; sería una opción muerta) y grabación GIF/MP4
+  (codificar vídeo + audio con calor en equipos modestos no es seguro
+  sin prueba en el teléfono).
