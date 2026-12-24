@@ -54,6 +54,21 @@ Compilador para GitHub Actions en `docs/build.yml` (copiar a
 `.github/workflows/build.yml` en la web de GitHub): Actions →
 «Compilar Orange 3DS» → Run workflow.
 
+## Novedades v1.2.0
+
+- Optimización: los fotogramas repetidos ya no se repintan (menos GPU y
+  calor), tamaño de ventana y uniforme del shader cacheados, audio por
+  bloques con `memcpy` en vez de muestra a muestra, y `extractNativeLibs`
+  desactivado (las librerías se mapean desde el APK, instalación más
+  ligera).
+- Ajustes → 🧩 Compatibilidad y arquitecturas: detecta Android/API,
+  arquitecturas del equipo, OpenGL ES y RAM, recomienda perfil y lo
+  aplica con un toque.
+- Arquitecturas, honesto: el libretro oficial de Azahar para Android solo
+  se publica en **arm64-v8a** (verificado en el Release 2127.1.1: no hay
+  Android de 32 bits ni x86/x86_64; Azahar es 64-bit). No se agregan
+  arquitecturas inexistentes.
+
 ## Novedades v1.1.1
 
 - Ir a inicio/recientes ya no reinicia el juego: la ventana se desacopla

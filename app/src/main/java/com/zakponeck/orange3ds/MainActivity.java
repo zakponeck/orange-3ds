@@ -575,12 +575,47 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("⚙️ Ajustes")
             .setItems(new CharSequence[]{
                 "🎛 Perfil de rendimiento general",
+                "🧩 Compatibilidad y arquitecturas",
                 "🎨 Tema: " + THEME_NAMES[prefs.getInt("theme", 0)],
                 "🔄 Buscar actualización (solo al tocar)"}, (d, w) -> {
                 if (w == 0) generalProfile();
-                else if (w == 1) pickTheme();
+                else if (w == 1) compat();
+                else if (w == 2) pickTheme();
                 else checkUpdate();
             }).show();
+    }
+
+    void compat() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        if (am != null) am.getMemoryInfo(mi);
+        long ramGb = mi.totalMem / (1024L * 1024L * 1024L);
+        int gles = am != null && am.getDeviceConfigurationInfo() != null
+            ? am.getDeviceConfigurationInfo().reqGlEsVersion : 0;
+        StringBuilder abis = new StringBuilder();
+        for (String a : Build.SUPPORTED_ABIS) { if (abis.length() > 0) abis.append(", "); abis.append(a); }
+        boolean arm64 = abis.toString().contains("arm64-v8a");
+        int rec = (ramGb <= 4 || (am != null && am.isLowRamDevice())) ? 0 : 1;
+        String msg = "Tu equipo: " + Build.MANUFACTURER + " " + Build.MODEL
+            + "\nAndroid " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")"
+            + "\nArquitecturas del equipo: " + abis
+            + "\nOpenGL ES: " + (gles >> 16) + "." + (gles & 0xFFFF)
+            + "\nRAM total: ~" + ramGb + " GB" + (am != null && am.isLowRamDevice() ? " (equipo de RAM baja)" : "")
+            + "\n\nOrange 3DS trae el núcleo Azahar solo en arm64-v8a, porque el "
+            + "libretro oficial de Azahar para Android solo se publica en arm64 "
+            + "(no hay versión oficial de 32 bits ni x86/x86_64 para Android; "
+            + "Azahar es 64-bit). Por eso no se agregan arquitecturas que no "
+            + "existen: serían opciones muertas o un APK que no abre."
+            + (arm64 ? "\n\n✅ Tu equipo sí es arm64: compatible."
+                     : "\n\n⚠️ Tu equipo no declara arm64-v8a: el núcleo no cargará.")
+            + "\n\nPerfil recomendado para este equipo: " + PROFILE_NAMES[rec];
+        new AlertDialog.Builder(this).setTitle("🧩 Compatibilidad y arquitecturas")
+            .setMessage(msg)
+            .setPositiveButton("Usar perfil recomendado", (d, w) -> {
+                prefs.edit().putInt("profile", rec).apply();
+                Toast.makeText(this, "Perfil: " + PROFILE_NAMES[rec], Toast.LENGTH_LONG).show();
+            })
+            .setNegativeButton("Cerrar", null).show();
     }
     void generalProfile() {
         new AlertDialog.Builder(this).setTitle("🎛 Perfil de rendimiento")
@@ -626,10 +661,10 @@ public class MainActivity extends Activity {
                             url = a.optString("browser_download_url", null);
                     }
                     if (url == null) url = rel.optString("html_url", null);
-                    msg = compareVersion(tag, "1.1.1") > 0
-                        ? "¡Actualización encontrada! " + tag + " (tienes v1.1.1)"
-                        : "Ya tienes la última versión (v1.1.1). Última en GitHub: " + tag;
-                    if (compareVersion(tag, "1.1.1") <= 0) url = null;
+                    msg = compareVersion(tag, "1.2.0") > 0
+                        ? "¡Actualización encontrada! " + tag + " (tienes v1.2.0)"
+                        : "Ya tienes la última versión (v1.2.0). Última en GitHub: " + tag;
+                    if (compareVersion(tag, "1.2.0") <= 0) url = null;
                 }
                 conn.disconnect();
             } catch (Exception e) {
@@ -661,7 +696,7 @@ public class MainActivity extends Activity {
     }
     void credits() {
         new AlertDialog.Builder(this).setTitle("🍊 Orange 3DS")
-            .setMessage("Orange 3DS v1.1.1\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
+            .setMessage("Orange 3DS v1.2.0\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
                 + "Núcleo de emulación: Azahar (continuación abierta de Citra), versión libretro oficial, "
                 + "licencia GPL-3.0 o posterior. El texto completo va en la app y en el repositorio.\n\n"
                 + "Sin juegos ni BIOS incluidos: importa tus propios archivos .3ds/.cci/.cxi/.app/.zcci/.zcxi o homebrew .3dsx/.z3dsx ya desencriptados. "

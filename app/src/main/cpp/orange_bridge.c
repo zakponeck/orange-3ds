@@ -88,7 +88,11 @@ static bool rumble_cb(unsigned port, unsigned effect, uint16_t strength) {
 static uintptr_t fb_cb(void);
 static void* proc_cb(const char* sym) {
     void* p = (void*)eglGetProcAddress(sym);
-    if (!p) { void* g = dlopen("libGLESv3.so", RTLD_NOW); if (g) p = dlsym(g, sym); }
+    if (!p) {
+        static void* gles = NULL; // dlopen una sola vez, no por simbolo
+        if (!gles) gles = dlopen("libGLESv3.so", RTLD_NOW);
+        if (gles) p = dlsym(gles, sym);
+    }
     return p;
 }
 
@@ -179,13 +183,20 @@ static void audio_push(int16_t l, int16_t r) {
 }
 static void audio_cb(int16_t l, int16_t r) { audio_push(l, r); }
 static size_t audio_batch_cb(const int16_t* data, size_t frames) {
+    // Copia por bloques (memcpy) en vez de muestra a muestra con modulo:
+    // menos CPU en el hilo del nucleo, importante en equipos modestos.
+    size_t total = frames * 2;
+    if (total > AUDIO_CAP - 2) { data += total - (AUDIO_CAP - 2); total = AUDIO_CAP - 2; }
     pthread_mutex_lock(&audio_lock);
-    for (size_t i = 0; i < frames; i++) {
-        size_t next = (audio_head + 2) % AUDIO_CAP;
-        if (next == audio_tail) audio_tail = (audio_tail + 2) % AUDIO_CAP;
-        audio_buf[audio_head] = data[i * 2]; audio_buf[audio_head + 1] = data[i * 2 + 1];
-        audio_head = next;
-    }
+    size_t used = (audio_head + AUDIO_CAP - audio_tail) % AUDIO_CAP;
+    size_t free_slots = AUDIO_CAP - 2 - used;
+    if (total > free_slots) // tira lo viejo, no lo nuevo
+        audio_tail = (audio_tail + (total - free_slots)) % AUDIO_CAP;
+    size_t first = AUDIO_CAP - audio_head;
+    if (first > total) first = total;
+    memcpy(audio_buf + audio_head, data, first * sizeof(int16_t));
+    if (total > first) memcpy(audio_buf, data + first, (total - first) * sizeof(int16_t));
+    audio_head = (audio_head + total) % AUDIO_CAP;
     pthread_mutex_unlock(&audio_lock);
     return frames;
 }
@@ -227,6 +238,7 @@ static EGLConfig egl_cfg = NULL;
 static EGLint egl_fmt = 0;
 static GLuint fbo = 0, fbo_tex = 0, fbo_depth = 0;
 static GLuint quad_prog = 0;
+static GLint quad_tex_loc = -1;
 static int win_w = 0, win_h = 0;
 
 static uintptr_t fb_cb(void) { return (uintptr_t)fbo; }
@@ -293,12 +305,17 @@ static int egl_init(void) {
     GLuint vs = make_shader(GL_VERTEX_SHADER, VS), fs = make_shader(GL_FRAGMENT_SHADER, FS);
     quad_prog = glCreateProgram(); glAttachShader(quad_prog, vs); glAttachShader(quad_prog, fs);
     glLinkProgram(quad_prog);
+    quad_tex_loc = glGetUniformLocation(quad_prog, "t"); // una vez, no por fotograma
     return 1;
 }
 static void present(void) {
     if (!window || surface == EGL_NO_SURFACE) return;
-    eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
-    eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
+    if (!frame_ready) return; // fotograma repetido (dupe): no gastar GPU
+    frame_ready = 0;
+    if (!win_w || !win_h) { // tamano cacheado; se refresca al acoplar ventana
+        eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
+        eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, win_w, win_h);
     glClearColor(0.05f, 0.02f, 0.01f, 1.f); glClear(GL_COLOR_BUFFER_BIT);
@@ -311,7 +328,7 @@ static void present(void) {
     glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST);
     glUseProgram(quad_prog);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, fbo_tex);
-    glUniform1i(glGetUniformLocation(quad_prog, "t"), 0);
+    glUniform1i(quad_tex_loc, 0);
     static const float quad[] = { -1,-1, 1,-1, -1,1, 1,1 };
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
@@ -341,6 +358,7 @@ static void process_window_change(void) {
             eglSwapInterval(display, 0);
             eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
             eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
+            frame_ready = 1; // repintar al volver de inicio/recientes
             return;
         }
         LOGE("no se pudo crear la superficie EGL %x", eglGetError());
@@ -358,7 +376,7 @@ static void egl_shutdown(void) {
     }
     display = EGL_NO_DISPLAY; context = EGL_NO_CONTEXT; surface = EGL_NO_SURFACE;
     pbuffer = EGL_NO_SURFACE; egl_cfg = NULL;
-    fbo = fbo_tex = fbo_depth = quad_prog = 0;
+    fbo = fbo_tex = fbo_depth = quad_prog = 0; quad_tex_loc = -1; win_w = win_h = 0;
 }
 
 static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
