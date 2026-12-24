@@ -5,6 +5,9 @@ public class Native {
     public static native boolean start(Surface surface, String corePath, String romPath,
                                        String systemDir, String saveDir, int resW, int resH, int profile);
     public static native void stop();
+    // La Surface puede destruirse y recrearse (inicio/recientes) sin reiniciar el juego.
+    public static native void attachSurface(Surface surface);
+    public static native void detachSurface();
     public static native void setPaused(boolean paused);
     public static native int status();
     public static native int sampleRate();

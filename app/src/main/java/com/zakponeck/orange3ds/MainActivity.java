@@ -626,10 +626,10 @@ public class MainActivity extends Activity {
                             url = a.optString("browser_download_url", null);
                     }
                     if (url == null) url = rel.optString("html_url", null);
-                    msg = compareVersion(tag, "1.1.0") > 0
-                        ? "¡Actualización encontrada! " + tag + " (tienes v1.1.0)"
-                        : "Ya tienes la última versión (v1.1.0). Última en GitHub: " + tag;
-                    if (compareVersion(tag, "1.1.0") <= 0) url = null;
+                    msg = compareVersion(tag, "1.1.1") > 0
+                        ? "¡Actualización encontrada! " + tag + " (tienes v1.1.1)"
+                        : "Ya tienes la última versión (v1.1.1). Última en GitHub: " + tag;
+                    if (compareVersion(tag, "1.1.1") <= 0) url = null;
                 }
                 conn.disconnect();
             } catch (Exception e) {
@@ -661,7 +661,7 @@ public class MainActivity extends Activity {
     }
     void credits() {
         new AlertDialog.Builder(this).setTitle("🍊 Orange 3DS")
-            .setMessage("Orange 3DS v1.1.0\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
+            .setMessage("Orange 3DS v1.1.1\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
                 + "Núcleo de emulación: Azahar (continuación abierta de Citra), versión libretro oficial, "
                 + "licencia GPL-3.0 o posterior. El texto completo va en la app y en el repositorio.\n\n"
                 + "Sin juegos ni BIOS incluidos: importa tus propios archivos .3ds/.cci/.cxi/.app/.zcci/.zcxi o homebrew .3dsx/.z3dsx ya desencriptados. "

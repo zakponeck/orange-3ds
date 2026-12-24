@@ -23,6 +23,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     FrameLayout controlsRoot, editBar;
     SurfaceView surfaceView;
     volatile boolean started = false, audioRun = false, pausedFlag = false;
+    boolean menuOpen = false, lifecyclePaused = false;
     Thread audioThread;
     volatile AudioTrack audioTrack;
     TextView status;
@@ -101,7 +102,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     }
 
     public void surfaceCreated(SurfaceHolder h) {
-        if (started) return;
+        if (started) { Native.attachSurface(h.getSurface()); return; }
         started = true;
         File core = new File(getApplicationInfo().nativeLibraryDir, "libazahar.so");
         File sys = new File(getFilesDir(), "system"); sys.mkdirs();
@@ -127,7 +128,9 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         }).start();
     }
     public void surfaceChanged(SurfaceHolder h, int f, int w, int hh) {}
-    public void surfaceDestroyed(SurfaceHolder h) { stopAll(); }
+    // Android destruye la Surface al ir a inicio/recientes: solo se desacopla
+    // la ventana, el juego NO se reinicia; al volver se acopla la nueva.
+    public void surfaceDestroyed(SurfaceHolder h) { if (started) Native.detachSurface(); }
 
     void startAudio() {
         audioRun = true;
@@ -214,8 +217,9 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         for (Button b : padButtons) { b.setAlpha(1f); b.setTag(null); }
         for (StickView s : sticks) s.resetStick();
     }
-    @Override protected void onPause() { super.onPause(); if (started) setPausedAll(true); }
-    @Override protected void onResume() { super.onResume(); if (started) setPausedAll(false); hideBars(); }
+    @Override protected void onPause() { super.onPause(); lifecyclePaused = true; if (started) setPausedAll(true); }
+    @Override protected void onResume() { super.onResume(); lifecyclePaused = false;
+        if (started && !menuOpen && !editMode) setPausedAll(false); hideBars(); }
     @Override protected void onDestroy() { stopAll(); super.onDestroy(); }
 
     // ---------- controles ----------
@@ -291,6 +295,15 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
             if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
                 ids.add(e.getPointerId(e.getActionIndex()));
                 Native.setButton(id, true); v.setAlpha(0.65f);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                int i = e.findPointerIndex(e.getPointerId(e.getActionIndex()));
+                if (i >= 0) {
+                    boolean inside = e.getX(i) >= -dp(14) && e.getY(i) >= -dp(14)
+                        && e.getX(i) <= v.getWidth() + dp(14) && e.getY(i) <= v.getHeight() + dp(14);
+                    if (inside) ids.add(e.getPointerId(e.getActionIndex()));
+                    else ids.remove(e.getPointerId(e.getActionIndex()));
+                    Native.setButton(id, !ids.isEmpty()); v.setAlpha(ids.isEmpty() ? 1f : 0.65f);
+                }
             } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
                 ids.remove(e.getPointerId(e.getActionIndex()));
                 if (ids.isEmpty()) { Native.setButton(id, false); v.setAlpha(1f); }
@@ -365,7 +378,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
 
     // ---------- menu ----------
     void menu() {
-        setPausedAll(true);
+        menuOpen = true; setPausedAll(true);
         new AlertDialog.Builder(this).setTitle("🍊 " + gameName)
             .setItems(new CharSequence[]{
                 "↺ Reiniciar juego", "💾 Guardar estado", "📂 Cargar estado",
@@ -376,18 +389,18 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
                 else if (w == 2) stateSlots(false);
                 else if (w == 3) capturePng();
                 else if (w == 4) enterEditMode();
-                else if (w == 5) setPausedAll(false);
+                else if (w == 5) { menuOpen = false; setPausedAll(false); }
                 else finish();
             })
-            .setOnCancelListener(d -> setPausedAll(false))
+            .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
             .show();
     }
     void confirmRestart() {
         new AlertDialog.Builder(this).setTitle("↺ Reiniciar juego")
             .setMessage("El juego vuelve a arrancar. Se conserva tu partida guardada y tus estados; el progreso no guardado se pierde.")
-            .setPositiveButton("Reiniciar", (d, w) -> { Native.reset(); setPausedAll(false); })
-            .setNegativeButton("Cancelar", (d, w) -> setPausedAll(false))
-            .setOnCancelListener(d -> setPausedAll(false))
+            .setPositiveButton("Reiniciar", (d, w) -> { Native.reset(); menuOpen = false; setPausedAll(false); })
+            .setNegativeButton("Cancelar", (d, w) -> { menuOpen = false; setPausedAll(false); })
+            .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
             .show();
     }
     File stateFile(int slot) {
@@ -405,10 +418,10 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         }
         new AlertDialog.Builder(this).setTitle(save ? "💾 Guardar estado" : "📂 Cargar estado")
             .setItems(items, (d, w) -> {
-                setPausedAll(false);
+                menuOpen = false; setPausedAll(false);
                 if (save) saveState(w + 1); else loadState(w + 1);
             })
-            .setOnCancelListener(d -> setPausedAll(false))
+            .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
             .show();
     }
     void saveState(int slot) {
@@ -455,7 +468,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     }
     // ---------- captura PNG ----------
     void capturePng() {
-        setPausedAll(false);
+        menuOpen = false; setPausedAll(false);
         new Thread(() -> {
             try { Thread.sleep(250); } catch (InterruptedException ignored) {}
             byte[] rgba = Native.captureFrame();
@@ -600,7 +613,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         }
         selectedGroup = null;
         if (editBar != null) { controlsRoot.removeView(editBar); editBar = null; }
-        setPausedAll(false);
+        menuOpen = false; setPausedAll(false);
         Toast.makeText(this, save ? "Controles guardados para este juego" : "Sin cambios",
             Toast.LENGTH_SHORT).show();
     }

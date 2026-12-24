@@ -54,6 +54,16 @@ Compilador para GitHub Actions en `docs/build.yml` (copiar a
 `.github/workflows/build.yml` en la web de GitHub): Actions →
 «Compilar Orange 3DS» → Run workflow.
 
+## Novedades v1.1.1
+
+- Ir a inicio/recientes ya no reinicia el juego: la ventana se desacopla
+  y se vuelve a acoplar al regresar (mismo arreglo que Orange N64), con
+  superficie mínima EGL mientras no hay ventana.
+- Con el menú abierto o moviendo controles, volver de inicio ya no
+  reanuda el juego detrás del menú.
+- Botones: deslizar el dedo fuera suelta y volver a entrar pulsa, sin
+  perder el multitáctil por puntero.
+
 ## Novedades v1.1.0
 
 - Toque solo en la pantalla inferior; botones y sticks multitáctiles sin

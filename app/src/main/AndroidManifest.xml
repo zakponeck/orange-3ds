@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.zakponeck.orange3ds" android:versionCode="2" android:versionName="1.1.0">
+    package="com.zakponeck.orange3ds" android:versionCode="3" android:versionName="1.1.1">
     <!-- INTERNET solo al tocar: portada en linea y buscar actualizacion. Sin vibracion. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

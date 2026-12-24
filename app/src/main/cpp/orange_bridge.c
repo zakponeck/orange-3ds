@@ -216,9 +216,15 @@ static int16_t state_cb(unsigned port, unsigned device, unsigned index, unsigned
 
 // ---------- EGL / presentacion ----------
 static ANativeWindow* window = NULL;
+static ANativeWindow* pending_window = NULL;
+static volatile int window_change = 0;
+static pthread_mutex_t window_lock = PTHREAD_MUTEX_INITIALIZER;
 static EGLDisplay display = EGL_NO_DISPLAY;
 static EGLContext context = EGL_NO_CONTEXT;
 static EGLSurface surface = EGL_NO_SURFACE;
+static EGLSurface pbuffer = EGL_NO_SURFACE;
+static EGLConfig egl_cfg = NULL;
+static EGLint egl_fmt = 0;
 static GLuint fbo = 0, fbo_tex = 0, fbo_depth = 0;
 static GLuint quad_prog = 0;
 static int win_w = 0, win_h = 0;
@@ -241,7 +247,7 @@ static GLuint make_shader(GLenum type, const char* src) {
 static int egl_init(void) {
     display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!eglInitialize(display, NULL, NULL)) return 0;
-    EGLint cfg_attrs[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+    EGLint cfg_attrs[] = { EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
         EGL_DEPTH_SIZE, 24, EGL_STENCIL_SIZE, 8, EGL_NONE };
     EGLConfig cfg; EGLint n = 0;
@@ -249,8 +255,9 @@ static int egl_init(void) {
         cfg_attrs[13] = 16; cfg_attrs[15] = 0;
         if (!eglChooseConfig(display, cfg_attrs, &cfg, 1, &n) || !n) return 0;
     }
-    EGLint fmt; eglGetConfigAttrib(display, cfg, EGL_NATIVE_VISUAL_ID, &fmt);
-    ANativeWindow_setBuffersGeometry(window, 0, 0, fmt);
+    egl_cfg = cfg;
+    eglGetConfigAttrib(display, cfg, EGL_NATIVE_VISUAL_ID, &egl_fmt);
+    ANativeWindow_setBuffersGeometry(window, 0, 0, egl_fmt);
     EGLint ctx_attrs[] = { EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE };
     context = eglCreateContext(display, cfg, EGL_NO_CONTEXT, ctx_attrs);
     if (context == EGL_NO_CONTEXT) return 0;
@@ -258,6 +265,10 @@ static int egl_init(void) {
     if (surface == EGL_NO_SURFACE) return 0;
     if (!eglMakeCurrent(display, surface, surface, context)) return 0;
     eglSwapInterval(display, 0); // el ritmo lo marca el sleep a fps del juego, no vsync+sleep
+    {   // superficie minima para seguir sin ventana (inicio/recientes)
+        EGLint pb_attrs[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
+        pbuffer = eglCreatePbufferSurface(display, cfg, pb_attrs);
+    }
     eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
     eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
     LOGI("EGL %dx%d GL %s", win_w, win_h, glGetString(GL_VERSION));
@@ -285,7 +296,7 @@ static int egl_init(void) {
     return 1;
 }
 static void present(void) {
-    if (!window) return;
+    if (!window || surface == EGL_NO_SURFACE) return;
     eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
     eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -306,16 +317,47 @@ static void present(void) {
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(0);
-    eglSwapBuffers(display, surface);
+    if (!eglSwapBuffers(display, surface)) {
+        // Ventana muerta (la destruyo Android): pasar al pbuffer hasta que llegue otra.
+        LOGE("eglSwapBuffers fallo %x, desacoplando ventana", eglGetError());
+        eglDestroySurface(display, surface); surface = EGL_NO_SURFACE;
+        if (pbuffer != EGL_NO_SURFACE) eglMakeCurrent(display, pbuffer, pbuffer, context);
+    }
+}
+// Acopla/desacopla la ventana en el hilo del emulador (dueno del contexto
+// EGL): ir a inicio/recientes ya no reinicia el juego, como en Orange N64.
+static void process_window_change(void) {
+    if (!window_change) return;
+    pthread_mutex_lock(&window_lock);
+    ANativeWindow* next = pending_window; pending_window = NULL; window_change = 0;
+    pthread_mutex_unlock(&window_lock);
+    if (surface != EGL_NO_SURFACE) { eglDestroySurface(display, surface); surface = EGL_NO_SURFACE; }
+    if (window) { ANativeWindow_release(window); window = NULL; }
+    window = next;
+    if (window) {
+        ANativeWindow_setBuffersGeometry(window, 0, 0, egl_fmt);
+        surface = eglCreateWindowSurface(display, egl_cfg, window, NULL);
+        if (surface != EGL_NO_SURFACE && eglMakeCurrent(display, surface, surface, context)) {
+            eglSwapInterval(display, 0);
+            eglQuerySurface(display, surface, EGL_WIDTH, &win_w);
+            eglQuerySurface(display, surface, EGL_HEIGHT, &win_h);
+            return;
+        }
+        LOGE("no se pudo crear la superficie EGL %x", eglGetError());
+        if (surface != EGL_NO_SURFACE) { eglDestroySurface(display, surface); surface = EGL_NO_SURFACE; }
+    }
+    if (pbuffer != EGL_NO_SURFACE) eglMakeCurrent(display, pbuffer, pbuffer, context);
 }
 static void egl_shutdown(void) {
     if (display != EGL_NO_DISPLAY) {
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
+        if (pbuffer != EGL_NO_SURFACE) eglDestroySurface(display, pbuffer);
         if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
         eglTerminate(display);
     }
     display = EGL_NO_DISPLAY; context = EGL_NO_CONTEXT; surface = EGL_NO_SURFACE;
+    pbuffer = EGL_NO_SURFACE; egl_cfg = NULL;
     fbo = fbo_tex = fbo_depth = quad_prog = 0;
 }
 
@@ -388,6 +430,7 @@ static void* emu_main(void* arg) {
     emu_loaded = 1;
     struct timespec next; clock_gettime(CLOCK_MONOTONIC, &next);
     while (emu_running) {
+        process_window_change();
         if (emu_paused) {
             if (capture_frame_request) { capture_frame_request = 0; do_capture_frame(); }
             usleep(30000); clock_gettime(CLOCK_MONOTONIC, &next); continue;
@@ -460,7 +503,26 @@ JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_stop(JNIEnv* env, jcl
     if (!emu_running) return;
     emu_running = 0; emu_paused = 0;
     pthread_join(emu_thread, NULL);
+    pthread_mutex_lock(&window_lock);
+    if (pending_window) { ANativeWindow_release(pending_window); pending_window = NULL; }
+    window_change = 0;
+    pthread_mutex_unlock(&window_lock);
     if (window) { ANativeWindow_release(window); window = NULL; }
+}
+JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_attachSurface(JNIEnv* env, jclass cls, jobject surf) {
+    (void)cls;
+    ANativeWindow* w = ANativeWindow_fromSurface(env, surf);
+    pthread_mutex_lock(&window_lock);
+    if (pending_window) ANativeWindow_release(pending_window);
+    pending_window = w; window_change = 1;
+    pthread_mutex_unlock(&window_lock);
+}
+JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_detachSurface(JNIEnv* env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&window_lock);
+    if (pending_window) { ANativeWindow_release(pending_window); pending_window = NULL; }
+    window_change = 1;
+    pthread_mutex_unlock(&window_lock);
 }
 JNIEXPORT void JNICALL Java_com_zakponeck_orange3ds_Native_setPaused(JNIEnv* env, jclass cls, jboolean p) {
     (void)env; (void)cls; emu_paused = p ? 1 : 0;
