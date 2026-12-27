@@ -23,7 +23,9 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     FrameLayout controlsRoot, editBar;
     SurfaceView surfaceView;
     volatile boolean started = false, audioRun = false, pausedFlag = false;
-    boolean menuOpen = false, lifecyclePaused = false;
+    boolean menuOpen = false, lifecyclePaused = false, dialogOpen = false, hideMode = false;
+    FrameLayout rootLayout;
+    final java.util.Map<Integer, Button> padById = new java.util.HashMap<>();
     Thread audioThread;
     volatile AudioTrack audioTrack;
     TextView status;
@@ -40,6 +42,7 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         profile = getIntent().getIntExtra("profile", 0);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackgroundColor(0xFF0D0602);
         surfaceView = new SurfaceView(this);
         surfaceView.getHolder().addCallback(this);
@@ -84,6 +87,8 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         status.setText("Cargando " + gameName + "…");
         status.setTextColor(0xFFFFF3E6); status.setTextSize(17);
         status.setGravity(Gravity.CENTER);
+        if (romPath == null || !new File(romPath).exists())
+            status.setText("Ese juego ya no está en la biblioteca.\nVuelve atrás e impórtalo otra vez.");
         root.addView(status, new FrameLayout.LayoutParams(-1, -1));
         root.addView(controls());
         setContentView(root);
@@ -95,6 +100,17 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
             View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
             | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration cfg) {
+        super.onConfigurationChanged(cfg);
+        // Girar no reinicia el juego: solo se reubican los controles por defecto
+        // para vertical/horizontal conservando posiciones y ocultos guardados.
+        if (editMode) exitEditMode(false);
+        if (rootLayout != null && controlsRoot != null) {
+            rootLayout.removeView(controlsRoot);
+            rootLayout.addView(controls());
+        }
+        hideBars();
     }
     @Override public void onWindowFocusChanged(boolean f) {
         super.onWindowFocusChanged(f);
@@ -226,15 +242,27 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     View controls() {
         FrameLayout c = new FrameLayout(this);
         controlsRoot = c;
+        padButtons.clear(); sticks.clear(); controlGroups.clear(); padById.clear();
+        boolean landscape = getResources().getDisplayMetrics().widthPixels
+            > getResources().getDisplayMetrics().heightPixels;
+        // Insets: controles fuera de la barra de navegacion/recorte.
+        c.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
         StickView stick = new StickView(this, false);
         sticks.add(stick);
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(dp(150), dp(150));
-        sp.gravity = Gravity.BOTTOM | Gravity.LEFT; sp.setMargins(dp(16), 0, 0, dp(86));
+        sp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        sp.setMargins(dp(16), 0, 0, dp(landscape ? 14 : 86));
         c.addView(stick, sp); controlGroups.put("circle", stick);
         StickView cstick = new StickView(this, true);
         sticks.add(cstick);
         FrameLayout.LayoutParams csp = new FrameLayout.LayoutParams(dp(104), dp(104));
-        csp.gravity = Gravity.BOTTOM | Gravity.RIGHT; csp.setMargins(0, 0, dp(18), dp(252));
+        if (landscape) { csp.gravity = Gravity.TOP | Gravity.RIGHT; csp.setMargins(0, dp(64), dp(18), 0); }
+        else { csp.gravity = Gravity.BOTTOM | Gravity.RIGHT; csp.setMargins(0, 0, dp(18), dp(252)); }
         c.addView(cstick, csp); controlGroups.put("cstick", cstick);
         LinearLayout dpad = new LinearLayout(this); dpad.setOrientation(LinearLayout.VERTICAL);
         dpad.setGravity(Gravity.CENTER);
@@ -244,7 +272,8 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         dpad.addView(mid);
         dpad.addView(btn("▼", Native.DOWN, 50));
         FrameLayout.LayoutParams dpLp = new FrameLayout.LayoutParams(-2, -2);
-        dpLp.gravity = Gravity.BOTTOM | Gravity.LEFT; dpLp.setMargins(dp(22), 0, 0, dp(252));
+        if (landscape) { dpLp.gravity = Gravity.TOP | Gravity.LEFT; dpLp.setMargins(dp(22), dp(64), 0, 0); }
+        else { dpLp.gravity = Gravity.BOTTOM | Gravity.LEFT; dpLp.setMargins(dp(22), 0, 0, dp(252)); }
         c.addView(dpad, dpLp); controlGroups.put("dpad", dpad);
         LinearLayout shoulders = new LinearLayout(this);
         shoulders.addView(btn("L", Native.L, 58));
@@ -260,7 +289,8 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         addBtn(ab, "A", Native.A, 64, 128, 64, 0xCCD94F3A);
         addBtn(ab, "B", Native.B, 64, 64, 128, 0xCCF2C230);
         FrameLayout.LayoutParams abLp = new FrameLayout.LayoutParams(dp(192), dp(192));
-        abLp.gravity = Gravity.BOTTOM | Gravity.RIGHT; abLp.setMargins(0, 0, dp(14), dp(64));
+        abLp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        abLp.setMargins(0, 0, dp(14), dp(landscape ? 14 : 64));
         c.addView(ab, abLp); controlGroups.put("abxy", ab);
         LinearLayout bottom = new LinearLayout(this);
         bottom.addView(btn("SELECT", Native.SELECT, 70));
@@ -284,10 +314,19 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         Button b = new Button(this); b.setText(t); b.setTextColor(0xFFFFF3E6); b.setAllCaps(false);
         b.setBackground(circle(0x993A1D08));
         b.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
-        padButtons.add(b);
+        padButtons.add(b); padById.put(id, b);
         // Multitactil real: cada dedo se cuenta por su pointerId, incluidos
         // ACTION_POINTER_DOWN/UP; el boton solo se suelta sin dedos encima.
         b.setOnTouchListener((v, e) -> {
+            if (editMode) {
+                if (hideMode) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_DOWN) toggleHiddenButton(id);
+                    return true;
+                }
+                View g = v;
+                while (g != null && !controlGroups.containsValue(g)) g = (View) g.getParent();
+                return dragGroup(g != null ? g : v, e);
+            }
             @SuppressWarnings("unchecked")
             Set<Integer> ids = (Set<Integer>) v.getTag();
             if (ids == null) { ids = new HashSet<>(); v.setTag(ids); }
@@ -348,6 +387,11 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
             canvas.drawCircle(kx, ky, dp(knobDp()), p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
+            if (editMode && hideMode) {
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN)
+                    toggleHiddenGroup(right ? "cstick" : "circle");
+                return true;
+            }
             if (editMode) return dragGroup(this, e);
             float r = Math.max(dp(10), cx - dp(knobDp()) - dp(2));
             int action = e.getActionMasked();
@@ -377,12 +421,18 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
     }
 
     // ---------- menu ----------
+    void showOnce(AlertDialog d) {
+        dialogOpen = true;
+        d.setOnDismissListener(x -> dialogOpen = false);
+        d.show();
+    }
     void menu() {
+        if (menuOpen || dialogOpen || editMode) return; // doble toque no apila menus
         menuOpen = true; setPausedAll(true);
-        new AlertDialog.Builder(this).setTitle("🍊 " + gameName)
+        showOnce(new AlertDialog.Builder(this).setTitle("🍊 " + gameName)
             .setItems(new CharSequence[]{
                 "↺ Reiniciar juego", "💾 Guardar estado", "📂 Cargar estado",
-                "📸 Captura PNG", "🎛 Mover controles (este juego)",
+                "📸 Captura PNG", "🎛 Mover/ocultar controles (este juego)",
                 "▶ Seguir jugando", "🚪 Salir"}, (d, w) -> {
                 if (w == 0) confirmRestart();
                 else if (w == 1) stateSlots(true);
@@ -393,15 +443,20 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
                 else finish();
             })
             .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
-            .show();
+            .create());
     }
     void confirmRestart() {
-        new AlertDialog.Builder(this).setTitle("↺ Reiniciar juego")
+        if (!started) {
+            menuOpen = false;
+            Toast.makeText(this, "El juego todavía no arranca; no hay nada que reiniciar.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        showOnce(new AlertDialog.Builder(this).setTitle("↺ Reiniciar juego")
             .setMessage("El juego vuelve a arrancar. Se conserva tu partida guardada y tus estados; el progreso no guardado se pierde.")
             .setPositiveButton("Reiniciar", (d, w) -> { Native.reset(); menuOpen = false; setPausedAll(false); })
             .setNegativeButton("Cancelar", (d, w) -> { menuOpen = false; setPausedAll(false); })
             .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
-            .show();
+            .create());
     }
     File stateFile(int slot) {
         File dir = new File(getFilesDir(), "states"); dir.mkdirs();
@@ -416,13 +471,13 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
                 ? " · " + java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(f.lastModified()))
                 : " · vacío");
         }
-        new AlertDialog.Builder(this).setTitle(save ? "💾 Guardar estado" : "📂 Cargar estado")
+        showOnce(new AlertDialog.Builder(this).setTitle(save ? "💾 Guardar estado" : "📂 Cargar estado")
             .setItems(items, (d, w) -> {
                 menuOpen = false; setPausedAll(false);
                 if (save) saveState(w + 1); else loadState(w + 1);
             })
             .setOnCancelListener(d -> { menuOpen = false; setPausedAll(false); })
-            .show();
+            .create());
     }
     void saveState(int slot) {
         new Thread(() -> {
@@ -517,7 +572,40 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
             v.setTranslationY(prefs.getFloat(ctrlKey(e.getKey(), "y"), 0) * density);
             float scale = prefs.getFloat(ctrlKey(e.getKey(), "s"), 1f);
             v.setScaleX(scale); v.setScaleY(scale);
+            boolean groupHidden = prefs.getBoolean(ctrlKey(e.getKey(), "hidden"), false)
+                && !e.getKey().equals("bottom"); // el menu nunca se oculta
+            v.setVisibility(groupHidden && !editMode ? View.GONE : View.VISIBLE);
+            if (groupHidden && editMode) v.setAlpha(0.3f);
         }
+        for (java.util.Map.Entry<Integer, Button> e : padById.entrySet()) {
+            boolean hidden = prefs.getBoolean("hidebtn_" + gameFile + "_" + e.getKey(), false);
+            e.getValue().setVisibility(hidden && !editMode ? View.GONE : View.VISIBLE);
+            if (hidden && editMode) e.getValue().setAlpha(0.3f);
+        }
+    }
+    void toggleHiddenButton(int id) {
+        SharedPreferences prefs = getSharedPreferences("orange-3ds", MODE_PRIVATE);
+        String key = "hidebtn_" + gameFile + "_" + id;
+        boolean now = !prefs.getBoolean(key, false);
+        prefs.edit().putBoolean(key, now).apply();
+        Button b = padById.get(id);
+        if (b != null) b.setAlpha(now ? 0.3f : 1f);
+        Toast.makeText(this, now ? "Botón oculto al jugar (aquí se ve tenue; toca otra vez para mostrarlo)"
+            : "Botón visible otra vez", Toast.LENGTH_SHORT).show();
+    }
+    void toggleHiddenGroup(String group) {
+        if (group.equals("bottom")) {
+            Toast.makeText(this, "El menú nunca se oculta", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences("orange-3ds", MODE_PRIVATE);
+        String key = ctrlKey(group, "hidden");
+        boolean now = !prefs.getBoolean(key, false);
+        prefs.edit().putBoolean(key, now).apply();
+        View v = controlGroups.get(group);
+        if (v != null) v.setAlpha(now ? 0.3f : 1f);
+        Toast.makeText(this, now ? "Control oculto al jugar (toca otra vez para mostrarlo)"
+            : "Control visible otra vez", Toast.LENGTH_SHORT).show();
     }
     void saveControlLayout() {
         SharedPreferences.Editor ed = getSharedPreferences("orange-3ds", MODE_PRIVATE).edit();
@@ -555,15 +643,26 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         }
     }
     void enterEditMode() {
-        editMode = true;
+        editMode = true; hideMode = false;
         clearInputs();
         for (View g : controlGroups.values()) {
+            g.setVisibility(View.VISIBLE); // los ocultos se ven tenues para poder volver
             if (!(g instanceof StickView)) {
-                setChildrenEnabled(g, false);
-                g.setEnabled(true); g.setClickable(true);
-                g.setOnTouchListener((v, e) -> dragGroup(v, e));
+                g.setClickable(true);
+                g.setOnTouchListener((v, e) -> {
+                    if (hideMode) {
+                        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                            for (java.util.Map.Entry<String, View> en : controlGroups.entrySet())
+                                if (en.getValue() == v) toggleHiddenGroup(en.getKey());
+                        }
+                        return true;
+                    }
+                    return dragGroup(v, e);
+                });
             }
         }
+        for (Button b : padButtons) b.setVisibility(View.VISIBLE);
+        loadControlLayout();
         editBar = new FrameLayout(this);
         LinearLayout bar = new LinearLayout(this);
         bar.setBackground(pill(0xE62A1507));
@@ -574,18 +673,33 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         bar.addView(hint);
         bar.addView(editBtn("−", v -> scaleSelected(-0.1f)));
         bar.addView(editBtn("+", v -> scaleSelected(0.1f)));
+        Button hideBtn = editBtn("🙈 Ocultar", v -> {});
+        hideBtn.setOnClickListener(v -> {
+            hideMode = !hideMode;
+            hideBtn.setText(hideMode ? "👁 Mostrar" : "🙈 Ocultar");
+            Toast.makeText(this, hideMode
+                ? "Toca cada botón o palanca que quieras ocultar (el menú nunca se oculta)"
+                : "Modo mover otra vez", Toast.LENGTH_LONG).show();
+        });
+        bar.addView(hideBtn);
         bar.addView(editBtn("Guardar", v -> exitEditMode(true)));
         bar.addView(editBtn("Restablecer", v -> {
             for (View g : controlGroups.values()) {
                 g.setTranslationX(0); g.setTranslationY(0); g.setScaleX(1f); g.setScaleY(1f);
+                g.setAlpha(1f);
             }
+            SharedPreferences.Editor ed = getSharedPreferences("orange-3ds", MODE_PRIVATE).edit();
+            for (String group : controlGroups.keySet()) ed.remove(ctrlKey(group, "hidden"));
+            for (Integer id : padById.keySet()) ed.remove("hidebtn_" + gameFile + "_" + id);
+            ed.apply();
+            for (Button b : padButtons) { b.setVisibility(View.VISIBLE); b.setAlpha(1f); }
         }));
         bar.addView(editBtn("Salir", v -> exitEditMode(false)));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2);
         lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL; lp.setMargins(0, dp(64), 0, 0);
         editBar.addView(bar, lp);
         controlsRoot.addView(editBar, new FrameLayout.LayoutParams(-1, -1));
-        Toast.makeText(this, "Toca y arrastra Circle Pad, C-Stick, cruceta, ABXY, L/R o SELECT/START",
+        Toast.makeText(this, "Arrastra los grupos · 🙈 Ocultar y toca botón por botón (el menú nunca se oculta)",
             Toast.LENGTH_LONG).show();
     }
     Button editBtn(String t, View.OnClickListener l) {
@@ -602,15 +716,14 @@ public class EmulatorActivity extends Activity implements SurfaceHolder.Callback
         selectedGroup.setScaleX(s); selectedGroup.setScaleY(s);
     }
     void exitEditMode(boolean save) {
-        editMode = false;
-        if (save) saveControlLayout(); else loadControlLayout();
+        editMode = false; hideMode = false;
+        if (save) saveControlLayout();
+        loadControlLayout(); // reaplica posiciones (o las guardadas) y ocultos
         for (View g : controlGroups.values()) {
-            g.setAlpha(1f);
-            if (!(g instanceof StickView)) {
-                g.setOnTouchListener(null);
-                setChildrenEnabled(g, true);
-            }
+            if (g.getVisibility() == View.VISIBLE) g.setAlpha(1f);
+            if (!(g instanceof StickView)) g.setOnTouchListener(null);
         }
+        for (Button b : padButtons) if (b.getVisibility() == View.VISIBLE) b.setAlpha(1f);
         selectedGroup = null;
         if (editBar != null) { controlsRoot.removeView(editBar); editBar = null; }
         menuOpen = false; setPausedAll(false);

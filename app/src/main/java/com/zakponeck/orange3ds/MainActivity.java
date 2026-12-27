@@ -36,6 +36,21 @@ public class MainActivity extends Activity {
     String filter = "todos";
     SharedPreferences prefs;
     File coverTarget;
+    boolean dialogOpen = false, launching = false, pickerOpen = false;
+    long dialogShownAt = 0;
+    // Guarda anti doble apertura: bloquea el segundo toque rapido que abre
+    // dos dialogos; un subdialogo pedido desde un item (segundos despues,
+    // con el anterior cerrandose) si pasa.
+    boolean tryDialog() {
+        if (isFinishing()) return false;
+        if (dialogOpen && System.currentTimeMillis() - dialogShownAt < 700) return false;
+        dialogOpen = true; return true;
+    }
+    void showOnce(AlertDialog d) {
+        dialogOpen = true; dialogShownAt = System.currentTimeMillis();
+        d.setOnDismissListener(x -> dialogOpen = false);
+        d.show();
+    }
 
     File gamesDir() { File d = new File(getFilesDir(), "games"); d.mkdirs(); return d; }
     File coversDir() { File d = new File(getFilesDir(), "covers"); d.mkdirs(); return d; }
@@ -72,12 +87,23 @@ public class MainActivity extends Activity {
         main.addView(search, lp(-1, -2, 0, 14, 0, 12));
         main.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         root.addView(main, new LinearLayout.LayoutParams(0, -1, 1f));
+        // Insets: con target 35 la app va borde a borde; sin esto el titulo
+        // y la barra lateral quedan bajo la barra de estado/navegacion.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
         setContentView(root);
         File[] stale = gamesDir().listFiles((d, n) -> n.contains(".part-"));
         if (stale != null) for (File f : stale) f.delete();
         refresh();
     }
-    @Override protected void onResume() { super.onResume(); if (listBox != null) refresh(); }
+    @Override protected void onResume() {
+        super.onResume(); launching = false; pickerOpen = false;
+        if (listBox != null) refresh();
+    }
 
     View sidebar() {
         LinearLayout bar = new LinearLayout(this);
@@ -95,10 +121,12 @@ public class MainActivity extends Activity {
         bar.addView(sideBtn("ℹ️ Créditos", v -> credits()));
         ScrollView sv = new ScrollView(this);
         sv.addView(bar);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(dp(140), -1));
         return sv;
     }
     Button sideBtn(String t, View.OnClickListener l) {
         Button b = new Button(this); b.setText(t); b.setTextColor(TEXT); b.setAllCaps(false);
+        b.setTextSize(14); b.setSingleLine(true);
         b.setBackground(round(CARD, 12)); b.setOnClickListener(l);
         b.setLayoutParams(lp(-1, -2, 0, 10, 0, 0));
         return b;
@@ -191,19 +219,24 @@ public class MainActivity extends Activity {
     }
 
     void gameOptions(File f) {
+        if (!tryDialog()) return;
         boolean hasCover = coverFile(f).exists();
-        CharSequence[] items = {"▶ Jugar", "🖼 Portada desde imagen…",
-            "🌐 Buscar portada en línea (solo al tocar)",
-            hasCover ? "🚫 Quitar portada" : "🚫 Quitar portada (sin portada)",
-            "🎛 Perfil de rendimiento de este juego", "🗑 Eliminar de la biblioteca"};
-        new AlertDialog.Builder(this).setTitle(pretty(f))
+        List<String> labels = new ArrayList<>(Arrays.asList("▶ Jugar", "🖼 Portada desde imagen…",
+            "🌐 Buscar portada en línea (solo al tocar)"));
+        if (hasCover) labels.add("🚫 Quitar portada");
+        labels.add("🎛 Perfil de rendimiento de este juego");
+        labels.add("🗑 Eliminar de la biblioteca");
+        CharSequence[] items = labels.toArray(new CharSequence[0]);
+        showOnce(new AlertDialog.Builder(this).setTitle(pretty(f))
             .setItems(items, (d, w) -> {
-                if (w == 0) play(f);
-                else if (w == 1) pickCover(f);
-                else if (w == 2) fetchCoverOnline(f);
-                else if (w == 3) { coverFile(f).delete(); refresh(); }
-                else if (w == 4) gameProfile(f);
-                else new AlertDialog.Builder(this).setTitle("¿Eliminar?")
+                String item = labels.get(w);
+                if (item.startsWith("▶")) play(f);
+                else if (item.startsWith("🖼")) pickCover(f);
+                else if (item.startsWith("🌐")) fetchCoverOnline(f);
+                else if (item.startsWith("🚫")) { coverFile(f).delete(); refresh(); }
+                else if (item.startsWith("🎛")) gameProfile(f);
+                else if (!tryDialog()) { /* doble toque: ya hay dialogo */ }
+                else showOnce(new AlertDialog.Builder(this).setTitle("¿Eliminar?")
                     .setMessage("Se borra la copia importada de " + pretty(f) + " y su portada. Tus estados se conservan.")
                     .setPositiveButton("Eliminar", (d2, w2) -> {
                         f.delete(); coverFile(f).delete();
@@ -215,21 +248,22 @@ public class MainActivity extends Activity {
                         ed.apply();
                         refresh();
                     })
-                    .setNegativeButton("Cancelar", null).show();
-            }).show();
+                    .setNegativeButton("Cancelar", null).create());
+            }).create());
     }
     void gameProfile(File f) {
+        if (!tryDialog()) return;
         String[] opts = {"Usar el perfil general (" + PROFILE_NAMES[prefs.getInt("profile", 0)] + ")",
             PROFILE_NAMES[0], PROFILE_NAMES[1], PROFILE_NAMES[2]};
         int cur = prefs.getInt("profile_" + f.getName(), -1) + 1;
-        new AlertDialog.Builder(this).setTitle("🎛 Perfil · " + pretty(f))
+        showOnce(new AlertDialog.Builder(this).setTitle("🎛 Perfil · " + pretty(f))
             .setSingleChoiceItems(opts, cur, (d, w) -> {
                 if (w == 0) prefs.edit().remove("profile_" + f.getName()).apply();
                 else prefs.edit().putInt("profile_" + f.getName(), w - 1).apply();
                 d.dismiss();
                 Toast.makeText(this, "Perfil guardado; aplica al abrir el juego", Toast.LENGTH_SHORT).show();
             })
-            .setNegativeButton("Cerrar", null).show();
+            .setNegativeButton("Cerrar", null).create());
     }
     int profileFor(File f) {
         int p = prefs.getInt("profile_" + f.getName(), -1);
@@ -237,6 +271,12 @@ public class MainActivity extends Activity {
     }
 
     void play(File f) {
+        if (launching) return; // doble toque en la tarjeta no abre dos veces
+        if (!f.exists() || f.length() == 0) {
+            Toast.makeText(this, "Ese archivo ya no está o está vacío. Vuelve a importarlo.", Toast.LENGTH_LONG).show();
+            refresh(); return;
+        }
+        launching = true;
         prefs.edit().putString("last", f.getName())
             .putLong("played_" + f.getName(), System.currentTimeMillis())
             .putInt("sessions_" + f.getName(), prefs.getInt("sessions_" + f.getName(), 0) + 1)
@@ -251,6 +291,7 @@ public class MainActivity extends Activity {
 
     // ---------- portadas ----------
     void pickCover(File f) {
+        if (pickerOpen) return; pickerOpen = true;
         coverTarget = f;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.setType("image/*"); i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -309,6 +350,7 @@ public class MainActivity extends Activity {
 
     // ---------- importar juegos ----------
     void pickGames() {
+        if (pickerOpen) return; pickerOpen = true;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.setType("*/*"); i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -316,6 +358,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        pickerOpen = false;
         if (res != RESULT_OK || data == null) return;
         if (req == 8 && coverTarget != null && data.getData() != null) {
             File target = coverTarget; coverTarget = null;
@@ -337,15 +380,25 @@ public class MainActivity extends Activity {
         if (req == 9 && data.getData() != null) { exportBackup(data.getData()); return; }
         if (req == 10 && data.getData() != null) { importBackup(data.getData()); return; }
         if (req != 7) return;
+        pickerOpen = false;
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null)
             for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
         else if (data.getData() != null) uris.add(data.getData());
+        AlertDialog progress = new AlertDialog.Builder(this)
+            .setTitle("➕ Importando juegos")
+            .setMessage("Copiando a la biblioteca interna (Azahar necesita una ruta de archivo real). "
+                + "Un juego grande puede tardar; no cierres la app.")
+            .setCancelable(false).create();
+        progress.show();
         new Thread(() -> {
-            int ok = 0, bad = 0;
+            int ok = 0, bad = 0, dup = 0;
             for (Uri u : uris) {
                 String name = sanitizeName(displayName(u));
                 if (name == null || !isRom(name)) { bad++; continue; }
+                File existing = new File(gamesDir(), name);
+                long srcSize = displaySize(u);
+                if (existing.exists() && srcSize > 0 && existing.length() == srcSize) { dup++; continue; }
                 File tmp = new File(gamesDir(), name + ".part-" + System.nanoTime());
                 boolean copied = false;
                 try (InputStream in = getContentResolver().openInputStream(u)) {
@@ -360,11 +413,14 @@ public class MainActivity extends Activity {
                 if (copied && tmp.renameTo(uniqueDest(name))) ok++;
                 else { tmp.delete(); bad++; }
             }
-            final int okF = ok, badF = bad;
+            final int okF = ok, badF = bad, dupF = dup;
             if (okF > 0) prefs.edit().putInt("imports_total",
                 prefs.getInt("imports_total", 0) + okF).apply();
             runOnUiThread(() -> {
-                Toast.makeText(this, "Importados: " + okF + (badF > 0 ? " · rechazados: " + badF + " (solo .3ds/.cci/.cxi/.app/.zcci/.zcxi/.3dsx/.z3dsx desencriptados)" : ""), Toast.LENGTH_LONG).show();
+                progress.dismiss();
+                Toast.makeText(this, "Importados: " + okF
+                    + (dupF > 0 ? " · ya estaban (sin duplicar): " + dupF : "")
+                    + (badF > 0 ? " · rechazados: " + badF + " (solo .3ds/.cci/.cxi/.app/.zcci/.zcxi/.3dsx/.z3dsx desencriptados)" : ""), Toast.LENGTH_LONG).show();
                 refresh();
             });
         }).start();
@@ -377,6 +433,15 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {}
         return null;
+    }
+    long displaySize(Uri u) {
+        try (Cursor c = getContentResolver().query(u, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int i = c.getColumnIndex(OpenableColumns.SIZE);
+                if (i >= 0 && !c.isNull(i)) return c.getLong(i);
+            }
+        } catch (Exception ignored) {}
+        return -1;
     }
     static String sanitizeName(String n) {
         if (n == null) return null;
@@ -409,6 +474,7 @@ public class MainActivity extends Activity {
 
     // ---------- estadisticas y logros locales ----------
     void stats() {
+        if (!tryDialog()) return;
         File[] files = gamesDir().listFiles();
         int games = 0; long totalSecs = 0; String most = null; long mostSecs = 0;
         if (files != null) for (File f : files) if (isRom(f.getName())) {
@@ -445,15 +511,17 @@ public class MainActivity extends Activity {
         };
         for (Object[] l : logros)
             sb.append(Boolean.TRUE.equals(l[1]) ? "✅ " : "🔒 ").append(l[0]).append('\n');
-        new AlertDialog.Builder(this).setTitle("📊 Estadísticas")
-            .setMessage(sb.toString()).setPositiveButton("Cerrar", null).show();
+        showOnce(new AlertDialog.Builder(this).setTitle("📊 Estadísticas")
+            .setMessage(sb.toString()).setPositiveButton("Cerrar", null).create());
     }
 
     // ---------- respaldo ZIP (estados/config/portadas, sin juegos) ----------
     void backupMenu() {
-        new AlertDialog.Builder(this).setTitle("💾 Respaldo")
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle("💾 Respaldo")
             .setMessage("ZIP con tus estados, configuración y portadas. Sin juegos: pesan mucho y son tuyos.")
             .setItems(new CharSequence[]{"⬆ Exportar respaldo ZIP", "⬇ Importar respaldo ZIP"}, (d, w) -> {
+                if (pickerOpen) return; pickerOpen = true;
                 if (w == 0) {
                     Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     i.setType("application/zip");
@@ -465,7 +533,7 @@ public class MainActivity extends Activity {
                     i.setType("*/*"); i.addCategory(Intent.CATEGORY_OPENABLE);
                     startActivityForResult(i, 10);
                 }
-            }).show();
+            }).create());
     }
     void exportBackup(Uri dest) {
         new Thread(() -> {
@@ -572,20 +640,93 @@ public class MainActivity extends Activity {
 
     // ---------- ajustes / actualizacion / creditos ----------
     void settings() {
-        new AlertDialog.Builder(this).setTitle("⚙️ Ajustes")
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle("⚙️ Ajustes")
             .setItems(new CharSequence[]{
                 "🎛 Perfil de rendimiento general",
                 "🧩 Compatibilidad y arquitecturas",
                 "🎨 Tema: " + THEME_NAMES[prefs.getInt("theme", 0)],
+                "🧹 Liberar espacio",
                 "🔄 Buscar actualización (solo al tocar)"}, (d, w) -> {
                 if (w == 0) generalProfile();
                 else if (w == 1) compat();
                 else if (w == 2) pickTheme();
+                else if (w == 3) freeSpace();
                 else checkUpdate();
-            }).show();
+            }).create());
+    }
+
+    // ---------- liberar espacio ----------
+    long dirSize(File dir) {
+        long total = 0;
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files != null) for (File f : files) total += f.isDirectory() ? dirSize(f) : f.length();
+        return total;
+    }
+    static String fmtSize(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(Locale.US, "%.0f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024 * 1024) return String.format(Locale.US, "%.1f MB", bytes / 1048576.0);
+        return String.format(Locale.US, "%.2f GB", bytes / 1073741824.0);
+    }
+    int deleteDirContents(File dir) {
+        int n = 0;
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files != null) for (File f : files) {
+            if (f.isDirectory()) { n += deleteDirContents(f); if (f.delete()) n++; }
+            else if (f.delete()) n++;
+        }
+        return n;
+    }
+    void freeSpace() {
+        if (!tryDialog()) return;
+        File states = new File(getFilesDir(), "states");
+        long games = dirSize(gamesDir()), covers = dirSize(coversDir()),
+             stateBytes = dirSize(states), cache = dirSize(getCacheDir());
+        String msg = "Copias importadas de juegos: " + fmtSize(games)
+            + "\nPortadas: " + fmtSize(covers)
+            + "\nEstados guardados: " + fmtSize(stateBytes)
+            + "\nCaché: " + fmtSize(cache)
+            + "\n\nAzahar necesita una ruta de archivo real, por eso al importar se copia el juego "
+            + "a la biblioteca interna (no se juega por referencia desde tu carpeta). "
+            + "Borrar las copias no toca tu archivo original ni tus estados: puedes volver a importar.";
+        showOnce(new AlertDialog.Builder(this).setTitle("🧹 Liberar espacio").setMessage(msg)
+            .setItems(new CharSequence[]{
+                "🗑 Borrar copias importadas (" + fmtSize(games) + ")",
+                "🖼 Borrar portadas (" + fmtSize(covers) + ")",
+                "💾 Borrar estados guardados (" + fmtSize(stateBytes) + ")",
+                "🧹 Borrar caché (" + fmtSize(cache) + ")"}, (d, w) -> {
+                if (w == 0) confirmFree("¿Borrar las copias importadas?",
+                    "Se borran los juegos de la biblioteca interna (" + fmtSize(games) + "). "
+                    + "Tu archivo original y tus estados se conservan; vuelve a importar cuando quieras.",
+                    () -> { deleteDirContents(gamesDir()); prefs.edit().remove("last").apply(); refresh(); });
+                else if (w == 1) confirmFree("¿Borrar portadas?",
+                    "Se borran todas las portadas (" + fmtSize(covers) + "). Los juegos quedan.",
+                    () -> { deleteDirContents(coversDir()); refresh(); });
+                else if (w == 2) confirmFree("¿Borrar estados guardados?",
+                    "Se borran TODOS los estados (" + fmtSize(stateBytes) + ") y no se pueden recuperar. "
+                    + "Haz antes un respaldo ZIP si te importan.",
+                    () -> deleteDirContents(states));
+                else {
+                    long freed = dirSize(getCacheDir());
+                    deleteDirContents(getCacheDir());
+                    Toast.makeText(this, "Caché borrada: " + fmtSize(freed), Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Cerrar", null).create());
+    }
+    void confirmFree(String title, String msg, Runnable action) {
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle(title).setMessage(msg)
+            .setPositiveButton("Borrar", (d, w) -> {
+                action.run();
+                Toast.makeText(this, "Listo, espacio liberado 🧹", Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancelar", null).create());
     }
 
     void compat() {
+        if (!tryDialog()) return;
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
         if (am != null) am.getMemoryInfo(mi);
@@ -609,30 +750,33 @@ public class MainActivity extends Activity {
             + (arm64 ? "\n\n✅ Tu equipo sí es arm64: compatible."
                      : "\n\n⚠️ Tu equipo no declara arm64-v8a: el núcleo no cargará.")
             + "\n\nPerfil recomendado para este equipo: " + PROFILE_NAMES[rec];
-        new AlertDialog.Builder(this).setTitle("🧩 Compatibilidad y arquitecturas")
+        showOnce(new AlertDialog.Builder(this).setTitle("🧩 Compatibilidad y arquitecturas")
             .setMessage(msg)
             .setPositiveButton("Usar perfil recomendado", (d, w) -> {
                 prefs.edit().putInt("profile", rec).apply();
                 Toast.makeText(this, "Perfil: " + PROFILE_NAMES[rec], Toast.LENGTH_LONG).show();
             })
-            .setNegativeButton("Cerrar", null).show();
+            .setNegativeButton("Cerrar", null).create());
     }
     void generalProfile() {
-        new AlertDialog.Builder(this).setTitle("🎛 Perfil de rendimiento")
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle("🎛 Perfil de rendimiento")
             .setSingleChoiceItems(PROFILE_NAMES, prefs.getInt("profile", 0), (d, w) -> {
                 prefs.edit().putInt("profile", w).apply(); d.dismiss();
                 Toast.makeText(this, "Perfil: " + PROFILE_NAMES[w], Toast.LENGTH_LONG).show();
             })
-            .setNegativeButton("Cerrar", null).show();
+            .setNegativeButton("Cerrar", null).create());
     }
     void pickTheme() {
-        new AlertDialog.Builder(this).setTitle("🎨 Tema")
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle("🎨 Tema")
             .setSingleChoiceItems(THEME_NAMES, prefs.getInt("theme", 0), (d, w) -> {
                 prefs.edit().putInt("theme", w).apply(); d.dismiss(); recreate();
             })
-            .setNegativeButton("Cerrar", null).show();
+            .setNegativeButton("Cerrar", null).create());
     }
     void checkUpdate() {
+        if (!tryDialog()) return;
         Toast.makeText(this, "Buscando actualización…", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String msg; String url = null; String tag = null;
@@ -661,10 +805,10 @@ public class MainActivity extends Activity {
                             url = a.optString("browser_download_url", null);
                     }
                     if (url == null) url = rel.optString("html_url", null);
-                    msg = compareVersion(tag, "1.2.0") > 0
-                        ? "¡Actualización encontrada! " + tag + " (tienes v1.2.0)"
-                        : "Ya tienes la última versión (v1.2.0). Última en GitHub: " + tag;
-                    if (compareVersion(tag, "1.2.0") <= 0) url = null;
+                    msg = compareVersion(tag, "1.3.0") > 0
+                        ? "¡Actualización encontrada! " + tag + " (tienes v1.3.0)"
+                        : "Ya tienes la última versión (v1.3.0). Última en GitHub: " + tag;
+                    if (compareVersion(tag, "1.3.0") <= 0) url = null;
                 }
                 conn.disconnect();
             } catch (Exception e) {
@@ -677,7 +821,7 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Cerrar", null);
                 if (urlF != null) b.setNeutralButton("Descargar APK", (d, w) ->
                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(urlF))));
-                b.show();
+                showOnce(b.create());
             });
         }).start();
     }
@@ -695,8 +839,9 @@ public class MainActivity extends Activity {
         catch (Exception e) { return 0; }
     }
     void credits() {
-        new AlertDialog.Builder(this).setTitle("🍊 Orange 3DS")
-            .setMessage("Orange 3DS v1.2.0\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
+        if (!tryDialog()) return;
+        showOnce(new AlertDialog.Builder(this).setTitle("🍊 Orange 3DS")
+            .setMessage("Orange 3DS v1.3.0\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
                 + "Núcleo de emulación: Azahar (continuación abierta de Citra), versión libretro oficial, "
                 + "licencia GPL-3.0 o posterior. El texto completo va en la app y en el repositorio.\n\n"
                 + "Sin juegos ni BIOS incluidos: importa tus propios archivos .3ds/.cci/.cxi/.app/.zcci/.zcxi o homebrew .3dsx/.z3dsx ya desencriptados. "
@@ -704,7 +849,7 @@ public class MainActivity extends Activity {
                 + "La red solo se usa si tocas buscar portada en línea o buscar actualización.\n"
                 + "Requiere Android 10+ arm64 y OpenGL ES 3.2. En equipos modestos usa el perfil C75 1x.\n"
                 + "Proyecto sin afiliación con Nintendo.")
-            .setPositiveButton("Cerrar", null).show();
+            .setPositiveButton("Cerrar", null).create());
     }
 
     TextView tv(String t, int sp, int color, boolean bold) {

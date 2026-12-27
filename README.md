@@ -17,8 +17,8 @@ Emulador de Nintendo 3DS para Android, del proyecto Orange de **zakponeck**
   (mantén presionado el juego).
 - Portadas manuales desde imagen o en línea solo al tocar (miniaturas
   públicas de libretro; el nombre debe parecerse al de No-Intro).
-- Captura PNG a `Pictures/Orange 3DS`, controles movibles y con tamaño
-  por juego (Menú → Mover controles), temas, estadísticas y logros
+- Captura PNG a `Pictures/Orange 3DS`, controles movibles, con tamaño y
+  ocultables botón por botón por juego (Menú → Mover/ocultar controles), temas, estadísticas y logros
   locales, y respaldo ZIP de estados/configuración/portadas sin juegos.
 - Buscar actualización solo al tocar (GitHub Releases). La red no se usa
   para nada más.
@@ -53,6 +53,19 @@ export ANDROID_NDK_HOME=/ruta/al/ndk-r26
 Compilador para GitHub Actions en `docs/build.yml` (copiar a
 `.github/workflows/build.yml` en la web de GitHub): Actions →
 «Compilar Orange 3DS» → Run workflow.
+
+## Novedades v1.3.0
+
+- Horizontal además de vertical: girar no reinicia el juego y los controles
+  por defecto se reubican para cada orientación.
+- Mover/ocultar controles: en edición, 🙈 Ocultar y toca botón por botón o
+  palanca (el menú nunca se oculta); Restablecer también los vuelve a mostrar.
+- Ajustes → 🧹 Liberar espacio: tamaños y borrado con confirmación de copias
+  importadas, portadas, estados y caché. Azahar necesita ruta de archivo real,
+  por eso importar copia el juego; reimportar el mismo archivo ya no duplica.
+- Insets de barras del sistema, guarda anti doble apertura de menús y de
+  doble lanzamiento, progreso al importar y fuera el botón muerto
+  «Quitar portada (sin portada)».
 
 ## Novedades v1.2.0
 
