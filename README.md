@@ -54,6 +54,17 @@ Compilador para GitHub Actions en `docs/build.yml` (copiar a
 `.github/workflows/build.yml` en la web de GitHub): Actions →
 «Compilar Orange 3DS» → Run workflow.
 
+## Novedades v1.3.1
+
+- **🔎 Búsqueda más ligera y sin acentos:** espera a que dejes de teclear para
+  reconstruir la lista y «pokemon» encuentra «Pokémon».
+- **🖼 Portadas ligeras:** antes cada tecla decodificaba cada portada a tamaño
+  completo; ahora miniaturas muestreadas con caché acotada a 48.
+- **Pulido:** un resultado tardío de red ya no abre un diálogo sobre una
+  pantalla cerrada (eso podía cerrar la app).
+- Misma firma: instala encima. Solo arm64, juegos desencriptados; compilado
+  no es probado en el realme C75.
+
 ## Novedades v1.3.0
 
 - Horizontal además de vertical: girar no reinicia el juego y los controles

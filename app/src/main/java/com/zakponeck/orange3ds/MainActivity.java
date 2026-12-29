@@ -36,6 +36,37 @@ public class MainActivity extends Activity {
     String filter = "todos";
     SharedPreferences prefs;
     File coverTarget;
+    final Handler searchHandler = new Handler(Looper.getMainLooper());
+    final Runnable searchRefresh = this::refresh;
+    // Caché de portadas acotada (48) con miniaturas muestreadas: antes cada
+    // refresh decodificaba la portada a tamaño completo, en cada tecla.
+    final Map<String, Bitmap> coverCache = new LinkedHashMap<String, Bitmap>(64, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> e) { return size() > 48; }
+    };
+    Bitmap coverBitmap(File f) {
+        File cf = coverFile(f);
+        if (!cf.exists()) return null;
+        String key = cf.getAbsolutePath() + ":" + cf.lastModified() + ":" + cf.length();
+        Bitmap cached = coverCache.get(key);
+        if (cached != null) return cached;
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(cf.getAbsolutePath(), o);
+            o.inJustDecodeBounds = false;
+            o.inSampleSize = 1;
+            while (o.outWidth / (o.inSampleSize * 2) >= 160 && o.outHeight / (o.inSampleSize * 2) >= 160)
+                o.inSampleSize *= 2;
+            Bitmap b = BitmapFactory.decodeFile(cf.getAbsolutePath(), o);
+            if (b != null) coverCache.put(key, b);
+            return b;
+        } catch (Exception e) { return null; }
+    }
+    // Búsqueda sin acentos: "pokemon" encuentra "Pokémon" y al revés.
+    static String fold(String s) {
+        return java.text.Normalizer.normalize(s.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+            .replaceAll("\\p{M}", "");
+    }
     boolean dialogOpen = false, launching = false, pickerOpen = false;
     long dialogShownAt = 0;
     // Guarda anti doble apertura: bloquea el segundo toque rapido que abre
@@ -47,6 +78,9 @@ public class MainActivity extends Activity {
         dialogOpen = true; return true;
     }
     void showOnce(AlertDialog d) {
+        // Un resultado tardío (red/importar) ya no abre diálogo sobre una
+        // pantalla cerrada: eso cerraba la app con BadTokenException.
+        if (isFinishing() || isDestroyed()) return;
         dialogOpen = true; dialogShownAt = System.currentTimeMillis();
         d.setOnDismissListener(x -> dialogOpen = false);
         d.show();
@@ -77,7 +111,12 @@ public class MainActivity extends Activity {
         search.setBackground(round(SEARCH_BG, 14)); search.setPadding(dp(14), dp(10), dp(14), dp(10));
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
-            public void onTextChanged(CharSequence s, int a, int c, int d) { refresh(); }
+            // Con espera: reconstruir toda la lista en cada tecla trababa la
+            // búsqueda con bibliotecas grandes.
+            public void onTextChanged(CharSequence s, int a, int c, int d) {
+                searchHandler.removeCallbacks(searchRefresh);
+                searchHandler.postDelayed(searchRefresh, 220);
+            }
             public void afterTextChanged(Editable s) {}
         });
         ScrollView scroll = new ScrollView(this);
@@ -104,6 +143,7 @@ public class MainActivity extends Activity {
         super.onResume(); launching = false; pickerOpen = false;
         if (listBox != null) refresh();
     }
+    @Override protected void onDestroy() { searchHandler.removeCallbacks(searchRefresh); coverCache.clear(); super.onDestroy(); }
 
     View sidebar() {
         LinearLayout bar = new LinearLayout(this);
@@ -138,11 +178,11 @@ public class MainActivity extends Activity {
         File[] files = gamesDir().listFiles();
         List<File> games = new ArrayList<>();
         if (files != null) for (File f : files) if (isRom(f.getName())) games.add(f);
-        String q = search == null ? "" : search.getText().toString().toLowerCase(Locale.ROOT).trim();
+        String q = search == null ? "" : fold(search.getText().toString().trim());
         Set<String> favs = prefs.getStringSet("favs", new HashSet<>());
         games.removeIf(f -> !q.isEmpty()
-            && !pretty(f).toLowerCase(Locale.ROOT).contains(q)
-            && !f.getName().toLowerCase(Locale.ROOT).contains(q));
+            && !fold(pretty(f)).contains(q)
+            && !fold(f.getName()).contains(q));
         if (filter.equals("fav")) games.removeIf(f -> !favs.contains(f.getName()));
         if (filter.equals("rec")) games.removeIf(f -> prefs.getLong("played_" + f.getName(), 0) == 0);
         games.sort((a, b2) -> filter.equals("rec")
@@ -178,11 +218,10 @@ public class MainActivity extends Activity {
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
         c.setLayoutParams(lp(-1, -2, 0, 0, 0, 12));
         c.setGravity(Gravity.CENTER_VERTICAL);
-        File cover = coverFile(f);
-        if (cover.exists()) {
+        Bitmap bm = coverBitmap(f);
+        if (bm != null) {
             ImageView iv = new ImageView(this);
-            Bitmap bm = BitmapFactory.decodeFile(cover.getAbsolutePath());
-            if (bm != null) iv.setImageBitmap(bm);
+            iv.setImageBitmap(bm);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(54), dp(64));
             ilp.setMargins(0, 0, dp(12), 0);
@@ -805,10 +844,10 @@ public class MainActivity extends Activity {
                             url = a.optString("browser_download_url", null);
                     }
                     if (url == null) url = rel.optString("html_url", null);
-                    msg = compareVersion(tag, "1.3.0") > 0
-                        ? "¡Actualización encontrada! " + tag + " (tienes v1.3.0)"
-                        : "Ya tienes la última versión (v1.3.0). Última en GitHub: " + tag;
-                    if (compareVersion(tag, "1.3.0") <= 0) url = null;
+                    msg = compareVersion(tag, "1.3.1") > 0
+                        ? "¡Actualización encontrada! " + tag + " (tienes v1.3.1)"
+                        : "Ya tienes la última versión (v1.3.1). Última en GitHub: " + tag;
+                    if (compareVersion(tag, "1.3.1") <= 0) url = null;
                 }
                 conn.disconnect();
             } catch (Exception e) {
@@ -816,6 +855,7 @@ public class MainActivity extends Activity {
             }
             final String msgF = msg, urlF = url;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 AlertDialog.Builder b = new AlertDialog.Builder(this)
                     .setTitle("🔄 Actualización").setMessage(msgF)
                     .setPositiveButton("Cerrar", null);
@@ -841,7 +881,7 @@ public class MainActivity extends Activity {
     void credits() {
         if (!tryDialog()) return;
         showOnce(new AlertDialog.Builder(this).setTitle("🍊 Orange 3DS")
-            .setMessage("Orange 3DS v1.3.0\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
+            .setMessage("Orange 3DS v1.3.1\nHecho por zakponeck\nvargvikernes05@gmail.com\n\n"
                 + "Núcleo de emulación: Azahar (continuación abierta de Citra), versión libretro oficial, "
                 + "licencia GPL-3.0 o posterior. El texto completo va en la app y en el repositorio.\n\n"
                 + "Sin juegos ni BIOS incluidos: importa tus propios archivos .3ds/.cci/.cxi/.app/.zcci/.zcxi o homebrew .3dsx/.z3dsx ya desencriptados. "
